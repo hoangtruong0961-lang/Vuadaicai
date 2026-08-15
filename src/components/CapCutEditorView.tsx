@@ -19,6 +19,9 @@ import {
   Link as LinkIcon,
   ShieldCheck,
   FileVideo,
+  CheckCircle,
+  RefreshCw,
+  HardDrive,
 } from 'lucide-react';
 import {
   Project,
@@ -37,7 +40,7 @@ import {
 } from '../types';
 import { SAMPLE_VIDEOS } from '../data/sampleVideos';
 import { parseSRT, normalizeSubtitles, resolveOverlapsWithPriority } from '../utils/srtParser';
-import { storeMediaFileDB, getMediaFileUrlDB } from '../utils/idbStorage';
+import { storeMediaFileDB, getMediaFileUrlDB, cacheRemoteVideoToDB, hasMediaFileDB } from '../utils/idbStorage';
 import { runClientSideLocalOcrBatch, StreamingOcrPool, hasSubtitleTextCandidate, applyBackgroundFilter } from '../utils/localPaddleOcrEngine';
 import { extractFramesWithWebCodecs, extractFramesParallelVideo, isWebCodecsSupported } from '../utils/webcodecsFrameExtractor';
 import { VideoPlayer } from './VideoPlayer';
@@ -361,15 +364,35 @@ export const CapCutEditorView: React.FC<CapCutEditorViewProps> = ({
     };
   }, [isPlaying]);
 
-  // Restore stored video from IndexedDB on initial mount if current videoUrl is expired or invalid
+  const [isLocallyStored, setIsLocallyStored] = useState<boolean>(false);
+  const [isCachingVideo, setIsCachingVideo] = useState<boolean>(false);
+
+  // Restore stored video from IndexedDB or cache remote video to prevent expiration (anti-die)
   useEffect(() => {
     let isMounted = true;
     async function checkAndRestoreVideo() {
-      if (!videoUrl || videoUrl.startsWith('blob:')) {
-        const restoredUrl = await getMediaFileUrlDB(project.id);
-        if (restoredUrl && isMounted) {
-          setVideoUrl(restoredUrl);
-        }
+      // 1. Check if video already exists in IndexedDB
+      const restoredUrl = await getMediaFileUrlDB(project.id);
+      if (restoredUrl && isMounted) {
+        setVideoUrl(restoredUrl);
+        setIsLocallyStored(true);
+        return;
+      }
+
+      // 2. If not in IndexedDB and videoUrl is a remote URL (e.g. TikTok CDN / GenDownload), auto-cache in background
+      if (videoUrl && !videoUrl.startsWith('blob:') && !videoUrl.startsWith('data:')) {
+        setIsCachingVideo(true);
+        cacheRemoteVideoToDB(project.id, videoUrl)
+          .then((cachedUrl) => {
+            if (cachedUrl && isMounted) {
+              console.log('[Editor] Auto-cached remote video to IndexedDB:', cachedUrl);
+              setVideoUrl(cachedUrl);
+              setIsLocallyStored(true);
+            }
+          })
+          .finally(() => {
+            if (isMounted) setIsCachingVideo(false);
+          });
       }
     }
     checkAndRestoreVideo();
@@ -395,22 +418,42 @@ export const CapCutEditorView: React.FC<CapCutEditorViewProps> = ({
     newUrl: string,
     newTitle?: string,
     newRoi?: RegionROI,
-    videoFile?: File
+    videoFile?: File,
+    preserveExistingSubtitles: boolean = false
   ) => {
     stopAllAudioPlayback();
     let finalUrl = newUrl;
     if (videoFile) {
       const storedUrl = await storeMediaFileDB(project.id, videoFile);
-      if (storedUrl) finalUrl = storedUrl;
+      if (storedUrl) {
+        finalUrl = storedUrl;
+        setIsLocallyStored(true);
+      }
+    } else if (finalUrl && !finalUrl.startsWith('blob:') && !finalUrl.startsWith('data:')) {
+      setIsCachingVideo(true);
+      cacheRemoteVideoToDB(project.id, finalUrl)
+        .then((cachedUrl) => {
+          if (cachedUrl) {
+            setVideoUrl(cachedUrl);
+            setIsLocallyStored(true);
+          }
+        })
+        .finally(() => {
+          setIsCachingVideo(false);
+        });
     }
+
     setVideoUrl(finalUrl);
     if (newTitle) setProjectTitle(newTitle);
     if (newRoi) setRoi(newRoi);
     setVideoDuration(0);
     setCurrentTime(0);
-    // Clear subtitles and selected subtitle ID when changing video
-    setSubtitles([]);
-    setSelectedSubtitleId(null);
+
+    // Only clear subtitles if user is explicitly loading a completely new video, not when relinking an expired video
+    if (!preserveExistingSubtitles) {
+      setSubtitles([]);
+      setSelectedSubtitleId(null);
+    }
     setShowImportModal(false);
   };
 
@@ -2445,8 +2488,8 @@ export const CapCutEditorView: React.FC<CapCutEditorViewProps> = ({
             <X className="w-5 h-5" />
           </button>
 
-          {/* Center: "+ Tạo mới / Import Video" & Quality Badge */}
-          <div className="flex items-center space-x-2">
+          {/* Center: "+ Tạo mới / Import Video", Quality Badge & Storage Status */}
+          <div className="flex items-center space-x-1.5">
             <button
               onClick={() => setShowImportModal(true)}
               className="flex items-center space-x-1 px-3 py-1 bg-slate-800/90 hover:bg-slate-700 text-metallic-silver border border-slate-600 rounded-full text-xs font-bold transition active:scale-95 shadow-sm"
@@ -2454,6 +2497,24 @@ export const CapCutEditorView: React.FC<CapCutEditorViewProps> = ({
               <Plus className="w-3.5 h-3.5 text-slate-200" />
               <span>{videoUrl ? 'Đổi Video' : 'Import Video'}</span>
             </button>
+
+            {isLocallyStored ? (
+              <div
+                className="bg-emerald-950/80 border border-emerald-600/50 text-emerald-300 text-[10px] px-2 py-0.5 rounded-full flex items-center space-x-1 font-medium select-none"
+                title="Video đã được lưu trữ vĩnh viễn trong IndexedDB của trình duyệt (An toàn 100%, không sợ die link)"
+              >
+                <CheckCircle className="w-2.5 h-2.5 text-emerald-400" />
+                <span className="hidden sm:inline">Đã lưu Offline</span>
+              </div>
+            ) : isCachingVideo ? (
+              <div
+                className="bg-amber-950/80 border border-amber-600/50 text-amber-300 text-[10px] px-2 py-0.5 rounded-full flex items-center space-x-1 font-medium animate-pulse select-none"
+                title="Đang tải và lưu video vào IndexedDB để chống link hết hạn..."
+              >
+                <RefreshCw className="w-2.5 h-2.5 animate-spin text-amber-400" />
+                <span className="hidden sm:inline">Đang lưu...</span>
+              </div>
+            ) : null}
 
             <div className="bg-slate-800/90 border border-slate-700 text-slate-300 text-[11px] px-2.5 py-1 rounded-full font-mono font-bold">
               480P

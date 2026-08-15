@@ -5,7 +5,7 @@ import { HelpModal } from './components/HelpModal';
 import { Project, GeminiModelOption, RegionROI, AppSettings, VideoClip } from './types';
 import { getSavedProjects, saveProject, deleteProject } from './utils/projectStorage';
 import { getAppSettings, saveAppSettings } from './utils/settingsStorage';
-import { initStorageDB, getAllProjectsFromDB, storeMediaFileDB, getMediaFileUrlDB, deleteProjectFromDB } from './utils/idbStorage';
+import { initStorageDB, getAllProjectsFromDB, storeMediaFileDB, getMediaFileUrlDB, cacheRemoteVideoToDB, deleteProjectFromDB } from './utils/idbStorage';
 
 export default function App() {
   const [currentView, setCurrentView] = useState<'home' | 'editor'>('home');
@@ -23,11 +23,9 @@ export default function App() {
         if (p.clips && p.clips.length > 0) {
           updatedClips = await Promise.all(
             p.clips.map(async (clip) => {
-              if (!clip.url || clip.url.startsWith('blob:')) {
-                const restoredUrl = await getMediaFileUrlDB(clip.id);
-                if (restoredUrl) {
-                  return { ...clip, url: restoredUrl };
-                }
+              const restoredUrl = await getMediaFileUrlDB(clip.id);
+              if (restoredUrl) {
+                return { ...clip, url: restoredUrl };
               }
               return clip;
             })
@@ -37,7 +35,8 @@ export default function App() {
         let mainUrl = p.videoUrl;
         if (updatedClips && updatedClips.length > 0) {
           mainUrl = updatedClips[0].url;
-        } else if (!p.videoUrl || p.videoUrl.startsWith('blob:')) {
+        } else {
+          // Check IndexedDB first for permanent offline video
           const restoredUrl = await getMediaFileUrlDB(p.id);
           if (restoredUrl) {
             mainUrl = restoredUrl;
@@ -100,6 +99,17 @@ export default function App() {
     if (videoFile) {
       const storedUrl = await storeMediaFileDB(projId, videoFile);
       if (storedUrl) finalUrl = storedUrl;
+    } else if (finalUrl && !finalUrl.startsWith('blob:') && !finalUrl.startsWith('data:')) {
+      // Automatically cache remote video in the background so it never dies when TikTok/Douyin CDN tokens expire
+      cacheRemoteVideoToDB(projId, finalUrl).then(async (cachedLocalUrl) => {
+        if (cachedLocalUrl) {
+          console.log(`[App] Remote video successfully cached into IndexedDB for project ${projId}`);
+          setProjects((prev) =>
+            prev.map((p) => (p.id === projId ? { ...p, videoUrl: cachedLocalUrl } : p))
+          );
+          setActiveProject((prev) => (prev && prev.id === projId ? { ...prev, videoUrl: cachedLocalUrl } : prev));
+        }
+      });
     }
 
     const totalDuration = clips && clips.length > 0

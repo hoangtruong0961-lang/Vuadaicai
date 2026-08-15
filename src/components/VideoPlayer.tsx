@@ -35,7 +35,7 @@ interface VideoPlayerProps {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   isPlaying?: boolean;
   onTogglePlay?: () => void;
-  onImportVideo?: (url: string, title?: string, file?: File) => void;
+  onImportVideo?: (url: string, title?: string, file?: File, preserveExistingSubtitles?: boolean) => void;
   onOpenImportModal?: () => void;
   showRoiBox?: boolean;
   scanProgress?: OCRScanProgress;
@@ -261,13 +261,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     ) {
       console.warn('Direct video URL failed to stream, auto-retrying via /api/proxy-video proxy stream...');
       const proxiedUrl = `/api/proxy-video?url=${encodeURIComponent(videoUrl)}`;
-      onImportVideo(proxiedUrl, 'Video Stream (Proxied)');
-    } else if (videoUrl && videoUrl.startsWith('blob:') && onImportVideo) {
-      console.warn('Blob URL invalid or expired, falling back to sample video source...');
-      onImportVideo(
-        'https://media.w3.org/2010/05/sintel/trailer.mp4',
-        'Sample Video (Sintel MP4)'
-      );
+      onImportVideo(proxiedUrl, undefined, undefined, true);
     } else {
       console.error('Video element failed to load source:', videoUrl);
       setHasLoadError(true);
@@ -809,28 +803,43 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         {/* Video Load Error Overlay */}
         {hasLoadError && (
           <div className="absolute inset-0 z-40 bg-slate-950/90 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center space-y-3">
-            <AlertCircle className="w-10 h-10 text-rose-500 animate-bounce" />
+            <AlertCircle className="w-10 h-10 text-amber-400 animate-pulse" />
             <div className="space-y-1">
-              <h4 className="text-sm font-bold text-white">Không thể phát trực tiếp URL này</h4>
-              <p className="text-xs text-slate-400 max-w-xs leading-relaxed">
-                URL video không hỗ trợ HTML5 direct stream hoặc link đã hết hạn. Bạn có thể chọn Sample Video MP4 hoặc tải file từ máy lên.
+              <h4 className="text-sm font-bold text-white">Link video gốc đã hết hạn hoặc không tải được</h4>
+              <p className="text-xs text-slate-400 max-w-sm leading-relaxed">
+                Link video từ mạng (TikTok/Douyin) có token bảo mật hết hạn theo thời gian. Bạn có thể chọn file từ máy hoặc dán link mới để thay thế video nền mà <strong>không bị mất phụ đề</strong>!
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
               {onImportVideo && (
+                <label className="cursor-pointer bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs px-3.5 py-2 rounded-xl transition flex items-center space-x-1.5 shadow-md active:scale-95">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Chọn File Từ Máy (Giữ Phụ Đề)</span>
+                  <input
+                    type="file"
+                    accept="video/mp4,video/webm,video/quicktime"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) {
+                        setHasLoadError(false);
+                        const url = URL.createObjectURL(file);
+                        onImportVideo(url, file.name.replace(/\.[^/.]+$/, ''), file, true);
+                      }
+                    }}
+                    className="hidden"
+                  />
+                </label>
+              )}
+              {onOpenImportModal && (
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
-                    setHasLoadError(false);
-                    onImportVideo(
-                      'https://media.w3.org/2010/05/sintel/trailer.mp4',
-                      'Sample Video (Sintel MP4)'
-                    );
+                    onOpenImportModal();
                   }}
-                  className="px-3.5 py-2 bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold rounded-xl text-xs flex items-center space-x-1.5 transition shadow-md active:scale-95"
+                  className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold rounded-xl text-xs flex items-center space-x-1.5 transition border border-slate-700 active:scale-95"
                 >
                   <Film className="w-3.5 h-3.5" />
-                  <span>Dùng Sample MP4</span>
+                  <span>Dán Link Mới</span>
                 </button>
               )}
               <button
@@ -841,30 +850,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                     videoRef.current.load();
                   }
                 }}
-                className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold rounded-xl text-xs flex items-center space-x-1.5 transition border border-slate-700"
+                className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium rounded-xl text-xs flex items-center space-x-1.5 transition border border-slate-700/60"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>Thử Lại</span>
               </button>
-              {onImportVideo && (
-                <label className="cursor-pointer bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs px-3.5 py-2 rounded-xl transition border border-slate-700 flex items-center space-x-1 active:scale-95">
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Chọn File Từ Máy</span>
-                  <input
-                    type="file"
-                    accept="video/mp4,video/webm,video/quicktime"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) {
-                        setHasLoadError(false);
-                        const url = URL.createObjectURL(file);
-                        onImportVideo(url, file.name.replace(/\.[^/.]+$/, ''), file);
-                      }
-                    }}
-                    className="hidden"
-                  />
-                </label>
-              )}
             </div>
           </div>
         )}

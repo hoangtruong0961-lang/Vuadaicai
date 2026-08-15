@@ -354,6 +354,96 @@ export async function getMediaFileUrlDB(id: string): Promise<string | null> {
 }
 
 /**
+ * Check if media file exists in IDB for a given project/clip ID
+ */
+export async function hasMediaFileDB(id: string): Promise<boolean> {
+  try {
+    const db = await openDatabase();
+    return new Promise((resolve) => {
+      const tx = db.transaction(STORE_MEDIA, 'readonly');
+      const store = tx.objectStore(STORE_MEDIA);
+      const req = store.get(id);
+      req.onsuccess = () => {
+        resolve(Boolean(req.result && req.result.file));
+      };
+      req.onerror = () => resolve(false);
+    });
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * Cache and persist remote video (TikTok, Douyin, YouTube, CDN) into IndexedDB as a Blob.
+ * Once cached, the video will NEVER die or expire, and works 100% offline.
+ */
+export async function cacheRemoteVideoToDB(
+  id: string,
+  url: string,
+  onProgress?: (percent: number) => void
+): Promise<string | null> {
+  if (!id || !url) return null;
+  // If already a local blob URL or data URL, it's either in memory or already cached
+  if (url.startsWith('blob:') || url.startsWith('data:')) {
+    const existing = await getMediaFileUrlDB(id);
+    if (existing) return existing;
+    return null;
+  }
+
+  try {
+    // Check if already in IndexedDB first
+    const alreadySaved = await hasMediaFileDB(id);
+    if (alreadySaved) {
+      const localUrl = await getMediaFileUrlDB(id);
+      if (localUrl) return localUrl;
+    }
+
+    console.log(`[Video Storage] Caching remote video to IndexedDB for project ${id}... URL: ${url.slice(0, 100)}`);
+
+    // Prepare fetch URL: route through proxy if it's an external web URL to avoid CORS
+    let targetFetchUrl = url;
+    if (
+      (url.startsWith('http://') || url.startsWith('https://')) &&
+      !url.includes('/api/proxy-video')
+    ) {
+      targetFetchUrl = `/api/proxy-video?url=${encodeURIComponent(url)}`;
+    }
+
+    const response = await fetch(targetFetchUrl);
+    if (!response.ok) {
+      // Fallback: If proxied URL fails, try direct URL
+      if (targetFetchUrl !== url) {
+        console.warn(`[Video Storage] Proxy fetch failed (HTTP ${response.status}), retrying direct URL...`);
+        const directRes = await fetch(url);
+        if (!directRes.ok) {
+          throw new Error(`Failed to download remote video stream: HTTP ${directRes.status}`);
+        }
+        const blob = await directRes.blob();
+        if (blob.size > 500) {
+          const storedUrl = await storeMediaFileDB(id, blob);
+          console.log(`[Video Storage] Video saved to IndexedDB successfully (${(blob.size / 1024 / 1024).toFixed(2)} MB)!`);
+          return storedUrl;
+        }
+      }
+      throw new Error(`Failed to fetch video stream: HTTP ${response.status}`);
+    }
+
+    const blob = await response.blob();
+    if (blob.size < 500) {
+      throw new Error('Downloaded video stream is too small or invalid.');
+    }
+
+    const storedUrl = await storeMediaFileDB(id, blob);
+    console.log(`[Video Storage] Video saved to IndexedDB successfully (${(blob.size / 1024 / 1024).toFixed(2)} MB)!`);
+    if (onProgress) onProgress(100);
+    return storedUrl;
+  } catch (err: any) {
+    console.warn(`[Video Storage] Auto-cache video to IndexedDB failed (non-critical, streaming continues):`, err?.message || err);
+    return null;
+  }
+}
+
+/**
  * Store ONNX model binary buffer (ArrayBuffer) with OPFS (Origin Private File System) priority & IDB fallback
  */
 export async function storeModelBufferDB(key: string, buffer: ArrayBuffer, name?: string): Promise<void> {
