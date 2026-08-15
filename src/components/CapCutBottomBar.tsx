@@ -486,8 +486,17 @@ export const CapCutBottomBar: React.FC<CapCutBottomBarProps> = ({
   const [sourceLang, setSourceLang] = useState<string>('Tiếng Trung');
   const [ocrMode, setOcrMode] = useState<'fast' | 'deep'>('fast');
   const [filterStrength, setFilterStrength] = useState<string>('80%');
-  const [aiFilterDeduplicate, setAiFilterDeduplicate] = useState<boolean>(true);
+  const isAiRefineActive = appSettings?.autoAiRefine !== false;
   const [optimizeForTts, setOptimizeForTts] = useState<boolean>(true);
+
+  const handleToggleAiRefine = (enabled: boolean) => {
+    if (onSaveSettings) {
+      onSaveSettings({
+        ...appSettings,
+        autoAiRefine: enabled,
+      });
+    }
+  };
 
   React.useEffect(() => {
     if (activeTab || showTextEditor || showConfigPanel || activeVideoSubTab) {
@@ -798,18 +807,27 @@ export const CapCutBottomBar: React.FC<CapCutBottomBarProps> = ({
                         </select>
                       </div>
 
-                      {/* Checkbox AI */}
-                      <label className="flex items-center space-x-2.5 text-xs text-slate-200 font-semibold cursor-pointer bg-[#101013] p-2.5 rounded-xl border border-slate-800">
+                      {/* Checkbox AI Refine (AI Post-Filtering) */}
+                      <label className="flex items-center justify-between space-x-2.5 text-xs text-slate-200 font-semibold cursor-pointer bg-[#101013] p-2.5 rounded-xl border border-slate-800 hover:border-slate-700 transition">
+                        <div className="flex flex-col flex-1 pr-2">
+                          <div className="flex items-center space-x-1.5">
+                            <span>Lọc trùng & nhiễu bằng AI</span>
+                            <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${isAiRefineActive ? 'bg-sky-500/20 text-sky-400 border border-sky-500/30' : 'bg-slate-800 text-slate-400 border border-slate-700'}`}>
+                              {isAiRefineActive ? 'ĐANG BẬT' : 'ĐÃ TẮT'}
+                            </span>
+                          </div>
+                          <span className="text-[10px] text-slate-400 font-normal mt-0.5 leading-tight">
+                            {isAiRefineActive
+                              ? 'Tự động gọi Gemini AI sau khi OCR để sửa lỗi chính tả, xóa ký tự rác & gộp câu trùng lặp'
+                              : 'Chạy 100% OCR cục bộ offline (siêu nhanh, không tốn quota/token)'}
+                          </span>
+                        </div>
                         <input
                           type="checkbox"
-                          checked={aiFilterDeduplicate}
-                          onChange={(e) => setAiFilterDeduplicate(e.target.checked)}
-                          className="accent-sky-500 w-4 h-4 rounded cursor-pointer"
+                          checked={isAiRefineActive}
+                          onChange={(e) => handleToggleAiRefine(e.target.checked)}
+                          className="accent-sky-500 w-4 h-4 rounded cursor-pointer flex-shrink-0"
                         />
-                        <div className="flex flex-col">
-                          <span>Lọc trùng & nhiễu bằng AI</span>
-                          <span className="text-[10px] text-slate-400 font-normal">Tự động gộp câu trùng và loại bỏ rác OCR</span>
-                        </div>
                       </label>
 
                       {/* Presets vị trí phụ đề */}

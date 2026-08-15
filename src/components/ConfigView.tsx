@@ -965,16 +965,29 @@ export const ConfigView: React.FC<ConfigViewProps> = ({
           </div>
         </div>
 
-        {/* Deduplicate Checkbox */}
-        <div className="bg-metallic-panel border-metallic p-3 rounded-2xl shadow-md">
+        {/* Deduplicate & AI Refine Checkboxes */}
+        <div className="bg-metallic-panel border-metallic p-3 rounded-2xl shadow-md space-y-2.5">
           <label className="flex items-center space-x-2.5 text-slate-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={formData.autoAiRefine !== false}
+              onChange={(e) => handleChange('autoAiRefine', e.target.checked)}
+              className="accent-sky-500 w-4 h-4 rounded cursor-pointer"
+            />
+            <div className="flex flex-col">
+              <span className="font-semibold text-xs text-sky-300">Rà soát phụ đề bằng AI ở bước cuối (AI Refine)</span>
+              <span className="text-[10px] text-slate-400">Tự động sửa lỗi chính tả, xóa ký tự rác OCR & gộp câu trùng lặp sau khi bóc tách xong</span>
+            </div>
+          </label>
+
+          <label className="flex items-center space-x-2.5 text-slate-200 cursor-pointer pt-1 border-t border-slate-800/60">
             <input
               type="checkbox"
               checked={formData.autoFilterDuplicates}
               onChange={(e) => handleChange('autoFilterDuplicates', e.target.checked)}
-              className="accent-slate-200 w-4 h-4 rounded"
+              className="accent-slate-200 w-4 h-4 rounded cursor-pointer"
             />
-            <span className="font-semibold text-xs">Tự động lọc dòng trùng lặp & khử khoảng lặng</span>
+            <span className="font-semibold text-xs">Tự động lọc dòng trùng lặp & khử khoảng lặng (Offline)</span>
           </label>
         </div>
       </div>
